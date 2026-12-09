@@ -103,16 +103,21 @@ class SubmissionsController < ApplicationController
     submission = Submission.new(submission_params(params))
 
     if submission.save
+      response.headers["X-Judge0-Submission-Count"] = "1"
+      if include_tokens_header?
+        response.headers["X-Judge0-Submission-Tokens"] = submission.token
+      end
+
       if @wait
         begin
-          IsolateRunner.perform_now(submission)
+          IsolateRunner.perform_now(submission, queue: submission_queue)
           submission.reload
           render json: submission, status: :created, base64_encoded: @base64_encoded, fields: @requested_fields
         rescue Encoding::UndefinedConversionError => e
           render_conversion_error(:created, submission.token)
         end
       else
-        IsolateRunner.perform_later(submission)
+        IsolateRunner.perform_later(submission, queue: submission_queue)
         render json: submission, status: :created, fields: [:token]
       end
     else
@@ -138,23 +143,36 @@ class SubmissionsController < ApplicationController
 
     submissions = params[:submissions].each.collect{ |p| Submission.new(submission_params(p)) }
 
-    response = []
-    has_valid_submission = false
+    results = []
+    saved_count = 0
 
     submissions.each do |submission|
       if submission.save
-        IsolateRunner.perform_later(submission)
-        response << { token: submission.token }
-        has_valid_submission = true
+        IsolateRunner.perform_later(submission, queue: submission_queue)
+        results << { token: submission.token }
+        saved_count += 1
       else
-        response << submission.errors
+        results << submission.errors
       end
     end
 
-    render json: response, status: has_valid_submission ? :created : :unprocessable_entity
+    response.headers["X-Judge0-Submission-Count"] = saved_count.to_s if saved_count.positive?
+    if saved_count.positive? && include_tokens_header?
+      response.headers["X-Judge0-Submission-Tokens"] = submissions.select(&:persisted?).map(&:token).join(",")
+    end
+    render json: results, status: saved_count.positive? ? :created : :unprocessable_entity
   end
 
   private
+
+  def include_tokens_header?
+    request.headers["X-Judge0-Include-Tokens"].to_s.downcase == "true"
+  end
+
+  def submission_queue
+    client_id = (request.headers["X-Judge0-Client-ID"] || params["X-Judge0-Client-ID"]).presence
+    "#{ENV['JUDGE0_FLAVOR']}-#{client_id || 'default'}"
+  end
 
   def submission_params(params)
     submission_params = params.permit(
@@ -206,7 +224,7 @@ class SubmissionsController < ApplicationController
 
   def check_queue_size
     number_of_submissions = params[:submissions].try(:size).presence || 1
-    if Resque.size(ENV["JUDGE0_VERSION"]) + number_of_submissions > Config::MAX_QUEUE_SIZE
+    if Resque.size(submission_queue) + number_of_submissions > Config::MAX_QUEUE_SIZE
       render json: { error: "queue is full" }, status: :service_unavailable
     end
   end

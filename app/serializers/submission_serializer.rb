@@ -57,6 +57,10 @@ class SubmissionSerializer < ActiveModel::Serializer
     Base64Service.encode(object.additional_files)
   end
 
+  def post_execution_filesystem
+    Base64Service.encode(object.post_execution_filesystem)
+  end
+
   private
 
   def object_decoder(method)

@@ -1,7 +1,7 @@
 module Base64Service
   def self.encode(text)
     return nil unless text
-    Base64.encode64(text)
+    Base64.strict_encode64(text)
   end
 
   def self.decode(text)

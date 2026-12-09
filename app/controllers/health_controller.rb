@@ -1,4 +1,6 @@
 class HealthController < ApplicationController
+  before_action :authorize_request, only: [:workers]
+
   def workers
     Resque.workers.first.try(:prune_dead_workers) if params[:prune_dead_workers] == "true"
 

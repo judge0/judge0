@@ -2,6 +2,8 @@ class InfoController < ApplicationController
   @@license ||= File.read("LICENSE")
   @@isolate ||= `isolate --version`
 
+  before_action :authorize_request, only: [:system_info, :statistics]
+
   def system_info
     render json: SystemInfo.sys_info
   end

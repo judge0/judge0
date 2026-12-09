@@ -36,7 +36,7 @@ export AUTHZ_HEADER=${AUTHZ_HEADER:-X-Auth-User}
 # Workers
 export INTERVAL=${INTERVAL:-0.1}
 export COUNT=${COUNT:-$(( $(nproc) * 2 ))}
-export QUEUE=${JUDGE0_VERSION:-unknown} # This option is not available in judge0.conf
+export QUEUE=${QUEUE:-$JUDGE0_FLAVOR-default,$JUDGE0_FLAVOR-*}
 
 # Database
 export REDIS_HOST=${REDIS_HOST:-localhost}

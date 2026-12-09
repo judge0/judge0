@@ -1,7 +1,7 @@
 class IsolateJob < ApplicationJob
   retry_on RuntimeError, wait: 0.1.seconds, attempts: 100
 
-  queue_as ENV["JUDGE0_VERSION"].to_sym
+  queue_as "#{ENV['JUDGE0_FLAVOR']}-default"
 
   STDIN_FILE_NAME = "stdin.txt"
   STDOUT_FILE_NAME = "stdout.txt"
@@ -99,10 +99,6 @@ class IsolateJob < ApplicationJob
     -- /usr/bin/unzip -n -qq #{ADDITIONAL_FILES_ARCHIVE_FILE_NAME} \
     "
 
-    puts "[#{DateTime.now}] Extracting archive for submission #{submission.token} (#{submission.id}):"
-    puts command.gsub(/\s+/, " ")
-    puts
-
     `#{command}`
 
     File.delete(additional_files_archive_file)
@@ -159,10 +155,6 @@ class IsolateJob < ApplicationJob
     --run \
     -- /bin/bash $(basename #{compile_script}) > #{compile_output_file} \
     "
-
-    puts "[#{DateTime.now}] Compiling submission #{submission.token} (#{submission.id}):"
-    puts command.gsub(/\s+/, " ")
-    puts
 
     `#{command}`
     process_status = $?
@@ -242,10 +234,6 @@ class IsolateJob < ApplicationJob
     < #{stdin_file} > #{stdout_file} 2> #{stderr_file} \
     "
 
-    puts "[#{DateTime.now}] Running submission #{submission.token} (#{submission.id}):"
-    puts command.gsub(/\s+/, " ")
-    puts
-
     `#{command}`
 
     `sudo rm #{run_script}` unless submission.is_project
@@ -271,6 +259,8 @@ class IsolateJob < ApplicationJob
     submission.exit_signal = metadata[:exitsig].try(:to_i)
     submission.message = metadata[:message]
     submission.status = determine_status(metadata[:status], submission.exit_signal)
+
+    submission.post_execution_filesystem = `cd #{boxdir} && /usr/bin/zip -y -q -r - .`
 
     # After adding support for compiler_options and command_line_arguments
     # status "Exec Format Error" will no longer occur because compile and run
@@ -318,7 +308,7 @@ class IsolateJob < ApplicationJob
       {
         serializer: SubmissionSerializer,
         base64_encoded: true,
-        fields: SubmissionSerializer.default_fields
+        fields: Fields::Submission.new("*").requested_fields
       }
     ).to_json
 

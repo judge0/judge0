@@ -114,14 +114,14 @@
     name: "Elixir (1.9.4)",
     is_archived: false,
     source_file: "script.exs",
-    run_cmd: "/usr/local/elixir-1.9.4/bin/elixir script.exs"
+    run_cmd: "S=$(( $(nproc) / 6 )); S=$(( S < 2 ? 4 : S )); /usr/local/elixir-1.9.4/bin/elixir --erl \"+S $S\" script.exs"
   },
   {
     id: 58,
     name: "Erlang (OTP 22.2)",
     is_archived: false,
     source_file: "main.erl",
-    run_cmd: "/bin/sed -i '1s/^/\\n/' main.erl && /usr/local/erlang-22.2/bin/escript main.erl"
+    run_cmd: "S=$(( $(nproc) / 6 )); S=$(( S < 2 ? 4 : S )); /bin/sed -i '1s/^/\\n/' main.erl && ERL_FLAGS=\"+S $S\" /usr/local/erlang-22.2/bin/escript main.erl"
   },
   {
     id: 59,

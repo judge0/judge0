@@ -74,7 +74,8 @@ class Submission < ApplicationRecord
   validates :command_line_arguments, length: { maximum: 512 }
   validate :language_existence, :compiler_options_allowed,
            :command_line_arguments_allowed, :callbacks_allowed,
-           :additional_files_allowed, :network_allowed
+           :additional_files_allowed
+  validate :network_allowed, if: -> { new_record? || will_save_change_to_enable_network? }
 
   before_create :generate_token
   before_validation :set_defaults

@@ -7,8 +7,8 @@ module IsolateRunner
 
   WAITING_STATUSES = [Status.queue.id, Status.process.id, nil]
 
-  def self.perform_now(submission)
-    IsolateRunner.perform_later(submission)
+  def self.perform_now(submission, queue: IsolateJob.queue_name)
+    IsolateRunner.perform_later(submission, queue: queue)
 
     submission_id = submission.id
 
@@ -32,8 +32,8 @@ module IsolateRunner
     end
   end
 
-  def self.perform_later(submission)
+  def self.perform_later(submission, queue: IsolateJob.queue_name)
     submission.update(status: Status.queue, queued_at: DateTime.now, queue_host: ENV["HOSTNAME"])
-    IsolateJob.perform_later(submission.id)
+    IsolateJob.set(queue: queue).perform_later(submission.id)
   end
 end
