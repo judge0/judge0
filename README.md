@@ -194,6 +194,7 @@ These scientific articles cite Judge0.
 * [PEERLINK: A Comprehensive Collaborative Platform](https://ijsrset.com/index.php/home/article/view/IJSRSET25122209)
 * [PERSSISTANT: A Progress Estimation System to Personalize Learning Trajectories](https://documentserver.uhasselt.be/handle/1942/44162)
 * [Pengembangan Sistem Manajemen Evaluasi Pembelajaran Terintegrasi Dengan Online Judge](https://journals.upi-yai.ac.id/index.php/ikraith-informatika/article/view/1405)
+* [Placement Prep: An AI-Powered Unified Placement Preparation Platform with Real-Time Interview Intelligence and an Honest-AI Fallback Design](https://www.indjcst.com/archiver/archives/placement_prep_an_ai_powered_unified_placement_preparation_platform_with_real_time_interview_intelligence_and_an_honest_ai_fallback_design.pdf)
 * [Predviđanje uspjeha studenata u sustavu za automatsko ocjenjivanje programskog kôda Edgar](https://repozitorij.unizg.hr/islandora/object/fer:12103)
 * [Programmable Questions in Edgar](https://ieeexplore.ieee.org/abstract/document/10159897)
 * [Prototip integracije sustava za strojno učenje u sustav Edgar](https://repozitorij.fer.unizg.hr/islandora/object/fer%3A10234)
