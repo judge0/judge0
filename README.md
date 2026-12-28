@@ -175,6 +175,7 @@ These scientific articles cite Judge0.
 * [Full-stack web development for auto-assessment platform](https://dr.ntu.edu.sg/handle/10356/162927)
 * [Future-Proofing Programmers: Optimal Knowledge Tracing for AI-Assisted Personalized Education](https://arxiv.org/abs/2509.23996)
 * [Future-Proofing Programmers: Optimal knowledge tracing for artificial intelligence-assisted personalized education [Special Issue on Artificial Intelligence for Education: A Signal Processing Perspective]](https://www.researchgate.net/publication/400928531_Future-Proofing_Programmers_Optimal_knowledge_tracing_for_artificial_intelligence-assisted_personalized_education_Special_Issue_on_Artificial_Intelligence_for_Education_A_Signal_Processing_Perspective)
+* [GapX: Bridging the Academia-Industry Skill Gap Through AI-Powered Learning and Career Intelligence](https://www.researchgate.net/publication/419750471_GapX_Bridging_the_Academia-Industry_Skill_Gap_Through_AI-Powered_Learning_and_Career_Intelligence)
 * [Grid-Coding: An Accessible, Efficient, and Structured Coding Paradigm for Blind and Low-Vision Programmers](https://dl.acm.org/doi/abs/10.1145/3526113.3545620)
 * [Integrated Interview And Coding Practice Platform](https://www.ijert.org/research/integrated-interview-and-coding-practice-platform-IJERTV15IS042335.pdf)
 * [JediCode -- A Gamefied Approach to Competitive Coding](https://arxiv.org/abs/2311.10244)
