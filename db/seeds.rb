@@ -1,16 +1,10 @@
-require_relative 'languages/archived'
-require_relative 'languages/active'
+languages = JSON.parse(File.read('/usr/local/share/judge0/languages/languages.json'))
+raise 'The compiler image has no active languages' unless languages.any? { |row| row.fetch('is_archived') == false }
 
-ActiveRecord::Base.transaction do
+ActiveRecord::Base.transaction(requires_new: true) do
+  # Serialize catalog replacements when several API servers start together.
+  Language.connection.execute('LOCK TABLE languages IN SHARE ROW EXCLUSIVE MODE')
   Language.unscoped.delete_all
-  @languages.each_with_index do |language, index|
-    Language.create(
-      id: language[:id],
-      name: language[:name],
-      is_archived: language[:is_archived],
-      source_file: language[:source_file],
-      compile_cmd: language[:compile_cmd],
-      run_cmd: language[:run_cmd],
-    )
-  end
+  Language.unscoped.create!(languages)
+  Language.connection.reset_pk_sequence!(Language.table_name)
 end

@@ -1,0 +1,5 @@
+namespace Main;
+
+entrypoint function main(name: String): String {
+    return String::concat("hello, ", name.empty() ? "world" : name);
+}

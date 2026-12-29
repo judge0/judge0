@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Run the compiler fixtures against a dedicated Judge0 test instance."""
+
+import argparse
+import base64
+import concurrent.futures
+import io
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+fixtures = Path(__file__).resolve().parents[1] / 'spec/fixtures/languages'
+markers = {
+    **dict.fromkeys([205, 324, 327], r'1 tests? successful'),
+    **dict.fromkeys([212, 215, 311, 317], r'\[  PASSED  \] 1 test\.'),
+    **dict.fromkeys([223, 302, 305], r'Passed: *1'),
+}
+
+
+def encode(value):
+    return base64.b64encode(value).decode()
+
+
+def request(path, data=None, expected=200):
+    body = json.dumps(data).encode() if data is not None else None
+    req = urllib.request.Request(args.url + path, body, {'Content-Type': 'application/json'})
+    try:
+        response = urllib.request.urlopen(req, timeout=60)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        body = response.read()
+        if response.status != expected:
+            raise RuntimeError(f'{path}: HTTP {response.status}: {body[:500]!r}')
+        return json.loads(body)
+
+
+def submit(payload, expected_status=3):
+    created = request('/submissions?base64_encoded=true', payload, 201)
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        result = request(f"/submissions/{created['token']}?base64_encoded=true")
+        status = result['status']['id']
+        if status in (1, 2):
+            continue
+        for field in ('stdout', 'stderr', 'compile_output', 'message'):
+            result[field] = base64.b64decode(result[field] or '').decode(errors='replace')
+        if status != expected_status:
+            raise RuntimeError(str(result)[:1200])
+        return result
+    raise TimeoutError(created['token'])
+
+
+def project(suffix=''):
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, 'w') as package:
+        for path in (fixtures / 'multi-file').iterdir():
+            name = path.name + suffix if path.name in ('compile', 'run') else path.name
+            package.write(path, name)
+    return {'additional_files': encode(archive.getvalue())}
+
+
+def programs():
+    sources = {89: project()}
+    for path in fixtures.glob('[0-9]*-*'):
+        for number in path.name.split('-')[:-1]:
+            language = int(number)
+            if language in sources:
+                raise ValueError(f'Duplicate fixture for {language}')
+            sources[language] = {'source_code': encode(path.read_bytes())}
+    return sources
+
+
+def greeting(language, source, name):
+    text = f'hello, {name or "world"}'
+    payload = dict(source, language_id=language, stdin=encode((name + '\n' if name else '').encode()))
+    if args.extended_limits:
+        if language in (57, 206, 207, 208, 223, 300, 301, 302, 303, 304, 305, 312, 313, 320):
+            payload['max_file_size'] = 65536
+        if language in (86, 88, 223, 301, 304):
+            payload['memory_limit'] = 512000
+        if language == 88:
+            payload.update(cpu_time_limit=12, wall_time_limit=20)
+        if language == 223:
+            payload['max_processes_and_or_threads'] = 120
+    if language not in markers:
+        payload['expected_output'] = encode((text + '\n').encode())
+    result = submit(payload)
+    output = result['stdout']
+    if language in markers:
+        if not re.search(markers[language], output) or text not in map(str.strip, output.splitlines()):
+            raise ValueError(output[:1000])
+    elif output != text + '\n':
+        raise ValueError(repr(output[:1000]))
+
+
+def regressions(archived):
+    for language in archived | {-1}:
+        error = request('/submissions?base64_encoded=true', dict(language_id=language, source_code=encode(b'x')), 422)
+        reason = 'archived' if language in archived else "doesn't exist"
+        if reason not in error.get('language_id', [''])[0]:
+            raise ValueError(error)
+    greeting(89, project('.sh'), 'Ada')
+    c = b'#include <stdio.h>\nint main(int argc, char **argv){printf("%d %s\\n", VALUE, argv[1]);}'
+    result = submit(dict(language_id=50, source_code=encode(c), compiler_options='-DVALUE=42',
+                         command_line_arguments='"two words"', expected_output=encode(b'42 two words\n'),
+                         memory_limit=4096, number_of_runs=2))
+    if not 0 < result['memory'] <= 4096:
+        raise ValueError(f"Unexpected runtime memory: {result['memory']}")
+    submit(dict(language_id=50, source_code=encode(b'invalid C')), 6)
+    submit(dict(language_id=50, source_code=encode(b'#include <stdlib.h>\nint main(){abort();}')), 10)
+    submit(dict(language_id=46, source_code=encode(b'exit 7')), 11)
+    submit(dict(language_id=46, source_code=encode(b'echo abc'), expected_output=encode(b'xyz')), 4)
+    submit(dict(language_id=46, source_code=encode(b'while :; do :; done'), cpu_time_limit=0.2), 5)
+    submit(dict(language_id=46, source_code=encode(b'while :; do :; done'), cpu_time_limit=1,
+                cpu_extra_time=1, enable_per_process_and_thread_time_limit=True), 5)
+    submit(dict(language_id=72, source_code=encode(b'puts RUBY_VERSION'), expected_output=encode(b'2.7.0')))
+    submit(dict(language_id=307, source_code=encode(b'puts RUBY_VERSION'), expected_output=encode(b'4.0.10')))
+
+
+def main():
+    sources = programs()
+    active = {language['id'] for language in request('/languages')}
+    archived = {language['id'] for language in request('/languages/all') if language['is_archived']}
+    if active != sources.keys() or len(active) != 128 or len(archived) != 42:
+        raise ValueError(f'Catalog mismatch: {active ^ sources.keys()}, {len(active)} active, {len(archived)} archived')
+    selected = set(args.ids) or active
+    if not selected <= active:
+        raise ValueError(f'Unknown languages: {selected - active}')
+    regressions(archived)
+    print('Submission regressions passed.', flush=True)
+    failures = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        cases = {pool.submit(greeting, language, sources[language], name): (language, name)
+                 for name in ('', 'Ada', 'Grace') for language in sorted(selected)
+                 if not name or language not in (43, 82)}
+        for completed, future in enumerate(concurrent.futures.as_completed(cases), 1):
+            try:
+                future.result()
+            except Exception as error:
+                failures += 1
+                print(f'FAIL {cases[future]}: {error}', flush=True)
+            if completed % 50 == 0:
+                print(f'{completed}/{len(cases)} complete', flush=True)
+    print(f'{len(cases) - failures}/{len(cases)} cases passed across {len(selected)} active IDs.')
+    return int(failures > 0)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('url', help='Test API URL without a trailing slash')
+    parser.add_argument('ids', type=int, nargs='*', help='Optional subset of active IDs')
+    parser.add_argument('--jobs', type=int, default=12)
+    parser.add_argument('--extended-limits', action='store_true', help='Use test-only resource overrides')
+    args = parser.parse_intermixed_args()
+    raise SystemExit(main())

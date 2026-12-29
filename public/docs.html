@@ -229,7 +229,7 @@ and can be used to configure submission runtime constraints such as time and mem
 <td style="text-align:left"><code>enable_per_process_and_thread_time_limit</code></td>
 <td style="text-align:center">boolean</td>
 <td style="text-align:center"></td>
-<td style="text-align:left">If <code>true</code> then <code>cpu_time_limit</code> will be used as per process and thread.</td>
+<td style="text-align:left">If <code>true</code>, each process gets a separate CPU limit. The worker rounds the limit up to whole seconds. Threads in the same process share that limit.</td>
 <td style="text-align:left">Depends on <a href="#system-and-configuration-configuration-info">configuration</a>.</td>
 </tr>
 <tr>
@@ -1465,7 +1465,7 @@ if admin didn’t set them. For example, default value of <em>configuration vari
 <td style="text-align:left"><code>enable_per_process_and_thread_time_limit</code></td>
 <td style="text-align:center">boolean</td>
 <td style="text-align:center"></td>
-<td style="text-align:left">If <code>true</code> then <code>cpu_time_limit</code> will be used as per process and thread.</td>
+<td style="text-align:left">If <code>true</code>, each process gets a separate CPU limit. The worker rounds the limit up to whole seconds. Threads in the same process share that limit.</td>
 <td style="text-align:left">false</td>
 </tr>
 <tr>

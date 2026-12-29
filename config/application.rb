@@ -15,9 +15,10 @@ Bundler.require(*Rails.groups)
 
 module Judge0API
   class Application < Rails::Application
+    config.load_defaults 8.1
     config.api_only = true
     config.generators do |g|
-      g.factory_girl test_framework: :rspec
+      g.test_framework :rspec
     end
 
     config.active_job.queue_adapter = :resque

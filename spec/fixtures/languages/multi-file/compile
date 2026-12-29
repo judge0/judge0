@@ -1,0 +1,2 @@
+set -eu
+cat prefix.sh name.sh > greet.sh

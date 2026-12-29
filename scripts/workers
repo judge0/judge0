@@ -1,8 +1,7 @@
-#!/bin/bash
-# Script for running Judge0 workers.
-#
-# Usage: ./scripts/workers
-#
+#!/usr/bin/env bash
+# shellcheck disable=SC1091
+set -euo pipefail
+
 source ./scripts/load-config
 export | sudo tee /api/environment > /dev/null
 
@@ -11,14 +10,19 @@ resque_pid=0
 scheduler_pid=0
 
 date_now() {
-    echo -n $(date +"%Y-%m-%d-%H-%M-%S")
+    date +"%Y-%m-%d-%H-%M-%S"
 }
 
 exit_gracefully() {
     echo "[$(date_now)] Killing workers."
     run_resque=0
-    kill -SIGQUIT $(pgrep -P $resque_pid)
-    kill -SIGTERM $resque_pid
+    if ((resque_pid > 0)); then
+        pkill -QUIT -P "$resque_pid" || true
+        kill -TERM "$resque_pid" || true
+    fi
+    if ((scheduler_pid > 0)); then
+        kill -TERM "$scheduler_pid" || true
+    fi
 }
 
 trap exit_gracefully SIGTERM SIGINT
@@ -26,15 +30,15 @@ trap exit_gracefully SIGTERM SIGINT
 mkdir -p tmp/pids &> /dev/null
 while [[ $run_resque -eq 1 ]]; do
     echo "[$(date_now)] Starting scheduler."
-    if ! ps -p $scheduler_pid &> /dev/null; then
-        rake resque:scheduler &
+    if ! ps -p "$scheduler_pid" &> /dev/null; then
+        bin/rake resque:scheduler &
         scheduler_pid=$!
     fi
 
-    rm -rf tmp/pids/resque.pid &> /dev/null
+    rm -f tmp/pids/resque.pid
     echo "[$(date_now)] Starting workers."
-    rails resque:workers &
+    bin/rake resque:workers &
     resque_pid=$!
-    while ps -p $resque_pid > /dev/null; do sleep 1s; done
+    while ps -p "$resque_pid" > /dev/null; do sleep 1s; done
     echo "[$(date_now)] Workers are stopped."
 done

@@ -1,0 +1,1 @@
+exec /bin/sh greet.sh

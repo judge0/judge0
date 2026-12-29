@@ -14,7 +14,7 @@ RSpec.describe Submission, type: :model do
   end
 
   it "is invalid because Language with given id doesn't exist" do
-    submission = build(:submission, { language_id: Language.all.size + 1 })
+    submission = build(:submission, language_id: -1)
     expect(submission).not_to be_valid
   end
 

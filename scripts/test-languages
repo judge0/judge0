@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+compose=(docker compose -f docker-compose.test.yml -p "judge0-submissions-test-$$")
+trap '"${compose[@]}" down -v' EXIT
+
+if [[ " $* " == *' --extended-limits '* ]]; then
+    export TEST_MAX_CPU_TIME_LIMIT=60
+    export TEST_MAX_WALL_TIME_LIMIT=90
+    export TEST_MAX_MEMORY_LIMIT=1048576
+    export TEST_MAX_MAX_FILE_SIZE=65536
+fi
+
+"${compose[@]}" build server
+"${compose[@]}" up -d --wait --wait-timeout 120
+"${compose[@]}" exec -T -e RAILS_ENV=test server bin/rails db:prepare
+"${compose[@]}" exec -T -e RAILS_ENV=test server bundle exec rspec
+server=$("${compose[@]}" ps -q server)
+address=$(docker inspect -f '{{range.NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$server")
+scripts/test-submissions "http://$address:2358" "$@"

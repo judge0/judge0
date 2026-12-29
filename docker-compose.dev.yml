@@ -1,5 +1,6 @@
 services:
   judge0:
+    cgroup: private
     image: judge0/judge0:latest-dev
     build:
       context: .

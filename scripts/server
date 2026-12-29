@@ -1,16 +1,16 @@
-#!/bin/bash
-# Script for running Judge0 server.
-#
-# Usage: ./scripts/server
-#
+#!/usr/bin/env bash
+# shellcheck disable=SC1091
+set -euo pipefail
+
 source ./scripts/load-config
 export | sudo tee /api/environment > /dev/null
 
-for i in $(seq 1 $RESTART_MAX_TRIES); do
-    [[ -f tmp/pids/server.pid ]] && rm -f tmp/pids/server.pid
+for ((attempt=0; attempt<RESTART_MAX_TRIES; attempt++)); do
+    rm -f tmp/pids/server.pid
 
-    rails db:create db:migrate db:seed
-    rails s -b 0.0.0.0
-    [[ $? -eq 0 ]] && break
+    if bin/rails db:create db:migrate db:seed && bin/rails s -b 0.0.0.0; then
+        exit 0
+    fi
     sleep 2s
 done
+exit 1

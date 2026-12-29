@@ -1,3 +1,6 @@
+require 'shellwords'
+require 'tmpdir'
+
 class IsolateJob < ApplicationJob
   retry_on RuntimeError, wait: 0.1.seconds, attempts: 100
 
@@ -9,8 +12,9 @@ class IsolateJob < ApplicationJob
   METADATA_FILE_NAME = "metadata.txt"
   ADDITIONAL_FILES_ARCHIVE_FILE_NAME = "additional_files.zip"
 
-  attr_reader :submission, :cgroups,
-              :box_id, :workdir, :boxdir, :tmpdir,
+  BOX_COUNT = 1000 # num_boxes in /usr/local/etc/isolate
+
+  attr_reader :submission, :box_id, :boxdir,
               :source_file, :stdin_file, :stdout_file,
               :stderr_file, :metadata_file, :additional_files_archive_file
 
@@ -22,18 +26,15 @@ class IsolateJob < ApplicationJob
     memory = []
 
     submission.number_of_runs.times do
-      initialize_workdir
-      if compile == :failure
-        cleanup
-        return
+      with_sandbox do
+        return if compile == :failure
+        run
+        verify
       end
-      run
-      verify
 
       time << submission.time
       memory << submission.memory
 
-      cleanup
       break if submission.status != Status.ac
     end
 
@@ -41,22 +42,36 @@ class IsolateJob < ApplicationJob
     submission.memory = memory.inject(&:+).to_f / memory.size
     submission.save
 
-  rescue Exception => e
-    raise e.message unless submission
+  rescue StandardError => e
+    raise unless submission
     submission.update(message: e.message, status: Status.boxerr, finished_at: DateTime.now)
-    cleanup(raise_exception = false)
   ensure
-    call_callback
+    call_callback if submission
   end
 
   private
 
-  def initialize_workdir
-    @box_id = submission.id%2147483647
-    @cgroups = (!submission.enable_per_process_and_thread_time_limit || !submission.enable_per_process_and_thread_memory_limit) ? "--cg" : ""
-    @workdir = `isolate #{cgroups} -b #{box_id} --init`.chomp
-    @boxdir = workdir + "/box"
-    @tmpdir = workdir + "/tmp"
+  def with_sandbox
+    @box_id = submission.id % BOX_COUNT
+    # Hold the lock across all Isolate calls, including cleanup.
+    File.open("/run/judge0/#{box_id}.lock", 'w') do |lock|
+      lock.flock(File::LOCK_EX)
+      root = IO.popen(['isolate', '--cg', '-b', box_id.to_s, '--init'], &:read).chomp
+      raise "Cannot initialize sandbox #{box_id}" unless $?.success? && !root.empty?
+
+      begin
+        @boxdir = File.join(root, 'box')
+        Dir.mktmpdir('submission') do |workdir|
+          initialize_workdir(workdir)
+          yield
+        end
+      ensure
+        system('isolate', '--cg', '-b', box_id.to_s, '--cleanup', exception: true)
+      end
+    end
+  end
+
+  def initialize_workdir(workdir)
     @source_file = boxdir + "/" + submission.language.source_file.to_s
     @stdin_file = workdir + "/" + STDIN_FILE_NAME
     @stdout_file = workdir + "/" + STDOUT_FILE_NAME
@@ -64,18 +79,30 @@ class IsolateJob < ApplicationJob
     @metadata_file = workdir + "/" + METADATA_FILE_NAME
     @additional_files_archive_file = boxdir + "/" + ADDITIONAL_FILES_ARCHIVE_FILE_NAME
 
-    [stdin_file, stdout_file, stderr_file, metadata_file].each do |f|
-      initialize_file(f)
-    end
-
     File.open(source_file, "wb") { |f| f.write(submission.source_code) } unless submission.is_project
     File.open(stdin_file, "wb") { |f| f.write(submission.stdin) }
 
     extract_archive
   end
 
-  def initialize_file(file)
-    `sudo touch #{file} && sudo chown $(whoami): #{file}`
+  def isolate(command, cpu:, extra:, wall:, stack:, processes:, memory:, file_size:, options: [], **io)
+    # Isolate now measures CPU time for the whole cgroup. For per-process
+    # limits, let the kernel enforce the CPU budget and keep the wall timer.
+    if submission.enable_per_process_and_thread_time_limit && cpu.positive?
+      command = ['/usr/bin/prlimit', "--cpu=#{cpu.ceil}:#{(cpu + extra).ceil}", '--', *command]
+      cpu = 0
+    end
+    args = ['isolate', '--cg', '-s', '-b', box_id, '-M', metadata_file,
+            '-t', cpu.to_f, '-x', extra.to_f, '-w', wall.to_f, '-k', stack, "-p#{processes}",
+            submission.enable_per_process_and_thread_memory_limit ? "-m#{memory}" : "--cg-mem=#{memory}",
+            '-f', file_size, '-E', 'HOME=/tmp', '-E', 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+            '-E', 'LANG', '-E', 'LANGUAGE', '-E', 'LC_ALL', '-E', 'JUDGE0_HOMEPAGE', '-E', 'JUDGE0_SOURCE_CODE',
+            '-E', 'JUDGE0_MAINTAINER', '-E', 'JUDGE0_VERSION', '-d', '/etc:noexec', '-d', '/nix/store',
+            *options, '--run', '--', *command]
+    FileUtils.rm_f(metadata_file)
+    success = system(*args.map(&:to_s), **io)
+    raise "Isolate failed in sandbox #{box_id}" unless File.size?(metadata_file) && $?.exitstatus != 2
+    success
   end
 
   def extract_archive
@@ -83,99 +110,40 @@ class IsolateJob < ApplicationJob
 
     File.open(additional_files_archive_file, "wb") { |f| f.write(submission.additional_files) }
 
-    command = "isolate #{cgroups} \
-    -s \
-    -b #{box_id} \
-    --stderr-to-stdout \
-    -t 2 \
-    -x 1 \
-    -w 4 \
-    -k #{Config::MAX_STACK_LIMIT} \
-    -p#{Config::MAX_MAX_PROCESSES_AND_OR_THREADS} \
-    #{submission.enable_per_process_and_thread_time_limit ? (cgroups.present? ? "--no-cg-timing" : "") : "--cg-timing"} \
-    #{submission.enable_per_process_and_thread_memory_limit ? "-m " : "--cg-mem="}#{Config::MAX_MEMORY_LIMIT} \
-    -f #{Config::MAX_EXTRACT_SIZE} \
-    --run \
-    -- /usr/bin/unzip -n -qq #{ADDITIONAL_FILES_ARCHIVE_FILE_NAME} \
-    "
-
-    `#{command}`
+    success = isolate(['/usr/bin/unzip', '-n', '-qq', ADDITIONAL_FILES_ARCHIVE_FILE_NAME],
+                      cpu: 2, extra: 1, wall: 4, stack: Config::MAX_STACK_LIMIT,
+                      processes: Config::MAX_MAX_PROCESSES_AND_OR_THREADS, memory: Config::MAX_MEMORY_LIMIT,
+                      file_size: Config::MAX_EXTRACT_SIZE, in: File::NULL, out: File::NULL)
+    raise 'Cannot extract additional files' unless success
 
     File.delete(additional_files_archive_file)
   end
 
-  def compile
-    unless submission.is_project
-      return :success unless submission.language.compile_cmd
-    end
-
-    compile_script = boxdir + "/" + "compile.sh"
-
-    acceptable_project_compile_scripts = [compile_script, boxdir + "/" + "compile"]
+  def command_for(phase, arguments)
     if submission.is_project
-      compile_file_exists = false
-      acceptable_project_compile_scripts.each do |f|
-        if File.file?(f)
-          compile_script = f
-          compile_file_exists = true
-          break
-        end
-      end
-
-      unless compile_file_exists
-        return :success # If compile script does not exist then this project does not need to be compiled.
-      end
+      script = ["#{phase}.sh", phase].find { |name| File.file?(File.join(boxdir, name)) }
+      return if phase == 'compile' && !script
+      command = ['/bin/bash', script || 'run']
     else
-      # gsub can be skipped if compile script is used, but is kept for additional security.
-      compiler_options = submission.compiler_options.to_s.strip.encode("UTF-8", invalid: :replace).gsub(/[$&;<>|`]/, "")
-      File.open(compile_script, "w") { |f| f.write("#{submission.language.compile_cmd % compiler_options}") }
+      path = submission.language["#{phase}_cmd"]
+      return unless path
+      command = [path]
     end
+    command + Shellwords.split(arguments.to_s)
+  end
 
-    compile_output_file = workdir + "/" + "compile_output.txt"
-    initialize_file(compile_output_file)
+  def compile
+    command = command_for('compile', submission.compiler_options)
+    return :success unless command
 
-    command = "isolate #{cgroups} \
-    -s \
-    -b #{box_id} \
-    -M #{metadata_file} \
-    --stderr-to-stdout \
-    -i /dev/null \
-    -t #{Config::MAX_CPU_TIME_LIMIT} \
-    -x 0 \
-    -w #{Config::MAX_WALL_TIME_LIMIT} \
-    -k #{Config::MAX_STACK_LIMIT} \
-    -p#{Config::MAX_MAX_PROCESSES_AND_OR_THREADS} \
-    #{submission.enable_per_process_and_thread_time_limit ? (cgroups.present? ? "--no-cg-timing" : "") : "--cg-timing"} \
-    #{submission.enable_per_process_and_thread_memory_limit ? "-m " : "--cg-mem="}#{Config::MAX_MEMORY_LIMIT} \
-    -f #{Config::MAX_MAX_FILE_SIZE} \
-    -E HOME=/tmp \
-    -E PATH=\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\" \
-    -E LANG -E LANGUAGE -E LC_ALL -E JUDGE0_HOMEPAGE -E JUDGE0_SOURCE_CODE -E JUDGE0_MAINTAINER -E JUDGE0_VERSION \
-    -d /etc:noexec \
-    --run \
-    -- /bin/bash $(basename #{compile_script}) > #{compile_output_file} \
-    "
+    success = isolate(command, cpu: Config::MAX_CPU_TIME_LIMIT, extra: 0, wall: Config::MAX_WALL_TIME_LIMIT,
+                      stack: Config::MAX_STACK_LIMIT, processes: Config::MAX_MAX_PROCESSES_AND_OR_THREADS,
+                      memory: Config::MAX_MEMORY_LIMIT, file_size: Config::MAX_MAX_FILE_SIZE,
+                      options: ['--stderr-to-stdout'], in: File::NULL, out: stdout_file)
+    submission.compile_output = File.size?(stdout_file) && File.binread(stdout_file)
+    return :success if success
 
-    `#{command}`
-    process_status = $?
-
-    compile_output = File.read(compile_output_file)
-    compile_output = nil if compile_output.empty?
-    submission.compile_output = compile_output
-
-    metadata = get_metadata
-
-    reset_metadata_file
-
-    files_to_remove = [compile_output_file]
-    files_to_remove << compile_script unless submission.is_project
-    files_to_remove.each do |f|
-      `sudo rm -rf #{f}`
-    end
-
-    return :success if process_status.success?
-
-    if metadata[:status] == "TO"
+    if get_metadata[:status] == "TO"
       submission.compile_output = "Compilation time limit exceeded."
     end
 
@@ -195,48 +163,22 @@ class IsolateJob < ApplicationJob
   end
 
   def run
-    run_script = boxdir + "/" + "run.sh"
-
-    acceptable_project_run_scripts = [run_script, boxdir + "/" + "run"]
-    acceptable_project_run_scripts.each do |f|
-      if File.file?(f)
-        run_script = f
-        break
-      end
+    # Isolate 2.7 reports the peak for the lifetime of the cgroup. Start with
+    # a fresh counter after extraction or compilation, keeping the box files.
+    if File.exist?(metadata_file)
+      group = "/sys/fs/cgroup/box-#{box_id}"
+      system('sudo', 'rmdir', group, exception: true)
+      system('sudo', 'mkdir', group, exception: true)
     end
 
-    unless submission.is_project
-      # gsub is mandatory!
-      command_line_arguments = submission.command_line_arguments.to_s.strip.encode("UTF-8", invalid: :replace).gsub(/[$&;<>|`]/, "")
-      File.open(run_script, "w") { |f| f.write("#{submission.language.run_cmd} #{command_line_arguments}")}
-    end
-
-    command = "isolate #{cgroups} \
-    -s \
-    -b #{box_id} \
-    -M #{metadata_file} \
-    #{submission.redirect_stderr_to_stdout ? "--stderr-to-stdout" : ""} \
-    #{submission.enable_network ? "--share-net" : ""} \
-    -t #{submission.cpu_time_limit} \
-    -x #{submission.cpu_extra_time} \
-    -w #{submission.wall_time_limit} \
-    -k #{submission.stack_limit} \
-    -p#{submission.max_processes_and_or_threads} \
-    #{submission.enable_per_process_and_thread_time_limit ? (cgroups.present? ? "--no-cg-timing" : "") : "--cg-timing"} \
-    #{submission.enable_per_process_and_thread_memory_limit ? "-m " : "--cg-mem="}#{submission.memory_limit} \
-    -f #{submission.max_file_size} \
-    -E HOME=/tmp \
-    -E PATH=\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\" \
-    -E LANG -E LANGUAGE -E LC_ALL -E JUDGE0_HOMEPAGE -E JUDGE0_SOURCE_CODE -E JUDGE0_MAINTAINER -E JUDGE0_VERSION \
-    -d /etc:noexec \
-    --run \
-    -- /bin/bash $(basename #{run_script}) \
-    < #{stdin_file} > #{stdout_file} 2> #{stderr_file} \
-    "
-
-    `#{command}`
-
-    `sudo rm #{run_script}` unless submission.is_project
+    options = []
+    options << '--stderr-to-stdout' if submission.redirect_stderr_to_stdout
+    options << '--share-net' if submission.enable_network
+    isolate(command_for('run', submission.command_line_arguments),
+            cpu: submission.cpu_time_limit, extra: submission.cpu_extra_time, wall: submission.wall_time_limit,
+            stack: submission.stack_limit, processes: submission.max_processes_and_or_threads,
+            memory: submission.memory_limit, file_size: submission.max_file_size,
+            options: options, in: stdin_file, out: stdout_file, err: stderr_file)
   end
 
   def verify
@@ -252,7 +194,11 @@ class IsolateJob < ApplicationJob
 
     submission.time = metadata[:time]
     submission.wall_time = metadata[:"time-wall"]
-    submission.memory = (cgroups.present? ? metadata[:"cg-mem"] : metadata[:"max-rss"])
+    submission.memory = if submission.enable_per_process_and_thread_memory_limit
+                          metadata[:"max-rss"]
+                        else
+                          metadata[:"cg-mem"] || metadata[:"max-rss"]
+                        end
     submission.stdout = program_stdout
     submission.stderr = program_stderr
     submission.exit_code = metadata[:exitcode].try(:to_i) || 0
@@ -260,17 +206,8 @@ class IsolateJob < ApplicationJob
     submission.message = metadata[:message]
     submission.status = determine_status(metadata[:status], submission.exit_signal)
 
-    submission.post_execution_filesystem = `cd #{boxdir} && /usr/bin/zip -y -q -r - .`
+    submission.post_execution_filesystem = IO.popen(%w[/usr/bin/zip -y -q -r - .], chdir: boxdir, &:read)
 
-    # After adding support for compiler_options and command_line_arguments
-    # status "Exec Format Error" will no longer occur because compile and run
-    # is done inside a dynamically created bash script, thus isolate doesn't call
-    # execve directily on submission.language.compile_cmd or submission.langauge.run_cmd.
-    # Consequence of running compile and run through bash script is that when
-    # target binary is not found then submission gets status "Runtime Error (NZEC)".
-    #
-    # I think this is for now O.K. behaviour, but I will leave this if block
-    # here until I am 100% sure that "Exec Format Error" can be deprecated.
     if submission.status == Status.boxerr &&
        (
          submission.message.to_s.match(/^execve\(.+\): Exec format error$/) ||
@@ -279,25 +216,6 @@ class IsolateJob < ApplicationJob
        )
        submission.status = Status.exeerr
     end
-  end
-
-  def cleanup(raise_exception = true)
-    fix_permissions
-    `sudo rm -rf #{boxdir}/* #{tmpdir}/*`
-    [stdin_file, stdout_file, stderr_file, metadata_file].each do |f|
-      `sudo rm -rf #{f}`
-    end
-    `isolate #{cgroups} -b #{box_id} --cleanup`
-    raise "Cleanup of sandbox #{box_id} failed." if raise_exception && Dir.exists?(workdir)
-  end
-
-  def reset_metadata_file
-    `sudo rm -rf #{metadata_file}`
-    initialize_file(metadata_file)
-  end
-
-  def fix_permissions
-    `sudo chown -R $(whoami): #{boxdir}`
   end
 
   def call_callback
@@ -337,7 +255,7 @@ class IsolateJob < ApplicationJob
   end
 
   def determine_status(status, exit_signal)
-    if status == "TO"
+    if status == "TO" || (submission.enable_per_process_and_thread_time_limit && exit_signal == Signal.list['XCPU'])
       return Status.tle
     elsif status == "SG"
       return Status.find_runtime_error_by_status_code(exit_signal)

@@ -26,7 +26,7 @@ if admin didn't set them. For example, default value of *configuration variable*
 |10|`memory_limit`|integer|kilobyte|Limit address space of the program in kilobytes.|128000|
 |11|`stack_limit`|integer|kilobyte|Limit process stack in kilobytes.|64000|
 |12|`max_processes_and_or_threads`|integer||Maximum number of processes and/or threads program can create.|60|
-|13|`enable_per_process_and_thread_time_limit`|boolean||If `true` then `cpu_time_limit` will be used as per process and thread.|false|
+|13|`enable_per_process_and_thread_time_limit`|boolean||If `true`, each process gets a separate CPU limit. The worker rounds the limit up to whole seconds. Threads in the same process share that limit.|false|
 |14|`enable_per_process_and_thread_memory_limit`|boolean||If `true` then `memory_limit` will be used as per process and thread.|true|
 |15|`max_file_size`|integer|kilobyte|Limit size of files created (or modified) by the program.|1024|
 |16|`allow_enable_network`|boolean||If enabled user can set `enable_network`.|true|

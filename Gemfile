@@ -1,21 +1,25 @@
 source 'https://rubygems.org'
 
-gem 'rails', '~> 6.1'
-gem 'pg', '~> 1.2'
+gem 'rails', '8.1.4.1'
+gem 'pg'
 
-gem 'active_model_serializers', '~> 0.10'
-gem 'enumerations', '~> 2.3'
-gem 'httparty', '~> 0.21'
-gem 'pry-byebug', '~> 3.9'
-gem 'pry-rails', '~> 0.3'
-gem 'puma', '~> 5.6'
-gem 'rack-cors', '~> 1.1'
-gem 'redis', '< 4.6'
-gem 'resque', '~> 2.6'
-gem 'resque-scheduler', '~> 4.10'
-gem 'will_paginate', '~> 3.2'
+gem 'active_model_serializers'
+gem 'enumerations'
+gem 'httparty'
+gem 'puma'
+gem 'rack-cors'
+gem 'redis'
+gem 'resque'
+gem 'resque-scheduler'
+gem 'will_paginate'
 
 group :development do
-  gem 'annotate', '~> 3.0'
-  gem 'listen', '~> 3.2'
+  gem 'listen'
+  gem 'pry-rails'
+end
+
+group :test do
+  gem 'factory_bot_rails'
+  gem 'rspec-rails'
+  gem 'shoulda-matchers'
 end

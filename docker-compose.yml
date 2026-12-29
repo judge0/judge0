@@ -17,6 +17,7 @@ services:
     restart: always
 
   worker:
+    cgroup: private
     image: judge0/judge0:latest
     command: ["./scripts/workers"]
     volumes:

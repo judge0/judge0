@@ -1,0 +1,59 @@
+name: judge0-submissions-test
+
+x-judge0: &judge0
+  image: judge0-submissions-test:local
+  build:
+    context: .
+    target: production
+  environment:
+    POSTGRES_HOST: db
+    POSTGRES_USER: postgres
+    POSTGRES_DB: judge0
+    REDIS_HOST: redis
+    COUNT: 6
+    RAILS_MAX_THREADS: 8
+    MAX_CPU_TIME_LIMIT: ${TEST_MAX_CPU_TIME_LIMIT:-15}
+    MAX_WALL_TIME_LIMIT: ${TEST_MAX_WALL_TIME_LIMIT:-20}
+    MAX_MEMORY_LIMIT: ${TEST_MAX_MEMORY_LIMIT:-512000}
+    MAX_MAX_FILE_SIZE: ${TEST_MAX_MAX_FILE_SIZE:-4096}
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  server:
+    <<: *judge0
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:2358/languages]
+      interval: 3s
+      retries: 20
+  worker:
+    <<: *judge0
+    command: [./scripts/workers]
+    privileged: true
+    cgroup: private
+    depends_on:
+      server:
+        condition: service_healthy
+  db:
+    image: postgres:16.2
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -h, localhost, -U, postgres]
+      interval: 2s
+      retries: 30
+  redis:
+    image: redis:7.2.4
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      retries: 30
+
+networks:
+  default:
+    internal: true

@@ -13,6 +13,7 @@ development:
 
 test:
   <<: *default
+  database: judge0_test
 
 production:
   <<: *default
